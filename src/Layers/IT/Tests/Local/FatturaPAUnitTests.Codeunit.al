@@ -20,7 +20,7 @@ codeunit 144208 "FatturaPA Unit Tests"
         LibraryITLocalization: Codeunit "Library - IT Localization";
         IsInitialized: Boolean;
         FatturaPATxt: Label 'FATTURAPA', Locked = true;
-        InvalidCompanyContactMsg: Label 'The %1 in Company Information must contain 5 to 12 Basic Latin characters after removing hyphens. The value will be omitted from the FatturaPA electronic invoice unless corrected.', Comment = '%1 = Company Information field caption';
+        InvalidCompanyContactMsg: Label 'The %1 in Company Information must contain 5 to 12 characters (digits and an optional leading +) after FatturaPA telephone number normalization. The value will be omitted from the electronic invoice unless corrected.', Comment = '%1 = Company Information field caption';
 
     [Test]
     procedure FCYConvertsToLCYWhenPrepareDocumentToExport()
@@ -277,6 +277,121 @@ codeunit 144208 "FatturaPA Unit Tests"
         // [FEATURE] [FatturaPA] [Validation]
         // [SCENARIO] Hyphen-only and non-Basic-Latin contact values produce field-specific warnings.
         VerifyCompanyContactWarnings('-----', '12345é', true, true);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure FormattedContactNumbersAndWhitespaceDoNotLogWarnings()
+    var
+        Tab: Char;
+        CarriageReturn: Char;
+        LineFeed: Char;
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] Recognized telephone formatting and XML whitespace are removed before length validation.
+        // [GIVEN] The characters used to construct the test contact values.
+        Tab := 9;
+        CarriageReturn := 13;
+        LineFeed := 10;
+
+        VerifyCompanyContactWarnings(
+            '(06) 1234.5678', CopyStr('1' + Format(CarriageReturn) + Format(LineFeed) + '23' + Format(Tab) + '45', 1, 30), false, false);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ContactNumbersBelowMinimumAfterWhitespaceLogWarnings()
+    var
+        Tab: Char;
+        CarriageReturn: Char;
+        LineFeed: Char;
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] CRLF and tab formatting cannot make an otherwise short number satisfy the minimum length.
+        // [GIVEN] The characters used to construct the test contact values.
+        Tab := 9;
+        CarriageReturn := 13;
+        LineFeed := 10;
+
+        VerifyCompanyContactWarnings(
+            CopyStr('1' + Format(CarriageReturn) + Format(LineFeed) + '23', 1, 30), CopyStr('12' + Format(Tab) + '34', 1, 30), true, true);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure CompactInternationalContactPrefixesDoNotLogWarnings()
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] The 00 international prefix is converted to +, including international freephone numbers.
+        VerifyCompanyContactWarnings(
+            '00800 12345678', '0049 12345678', false, false);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ItalianContactPrefixesRemovedToFitDoNotLogWarnings()
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] An overlength Italian international number is represented in national notation, preserving the landline zero.
+        VerifyCompanyContactWarnings(
+            '+39 06 12345678', '0039 333 1234567', false, false);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ItalianContactPrefixesPreservedWhenFitDoNotLogWarnings()
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] Italian international notation is retained when it already fits the schema.
+        VerifyCompanyContactWarnings(
+            '+39 06 1234567', '0039 06 1234567', false, false);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure AmbiguousContactNumbersLogWarnings()
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] Extensions and alternative phone numbers are not silently concatenated.
+        VerifyCompanyContactWarnings(
+            '12345 ext. 67', '12345/67890', true, true);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure MisplacedContactPlusSignsLogWarnings()
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] A misplaced or repeated plus sign is rejected before any prefix shortening.
+        VerifyCompanyContactWarnings(
+            '12+3456', '+39+123456789012', true, true);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ContactNumbersStillTooLongLogWarnings()
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] Neither Italian national notation nor international prefix normalization may truncate a number.
+        VerifyCompanyContactWarnings(
+            '+39 1234567890123', '+49 1234567890', true, true);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ContactNumbersWithControlCharactersLogWarnings()
+    var
+        ControlCharacter: Char;
+        DeleteCharacter: Char;
+    begin
+        // [FEATURE] [FatturaPA] [Validation]
+        // [SCENARIO] Control characters other than recognized formatting whitespace are rejected.
+        // [GIVEN] The characters used to construct the test contact values.
+        ControlCharacter := 1;
+        DeleteCharacter := 127;
+
+        VerifyCompanyContactWarnings(
+            CopyStr('12345' + Format(ControlCharacter), 1, 30), CopyStr('12345' + Format(DeleteCharacter), 1, 30), true, true);
     end;
 
     [Test]
