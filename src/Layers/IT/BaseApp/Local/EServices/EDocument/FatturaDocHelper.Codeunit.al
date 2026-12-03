@@ -97,7 +97,7 @@ codeunit 12184 "Fattura Doc. Helper"
         SelfConsumingInvoiceTxt: Label 'Invoice for self-consuming or free gift without VAT Compensation';
         FatturaDocTypeDiffQst: Label 'There are one or more different values of Fattura document type coming from the VAT posting setup of lines. As it''''s not possible to identify the value, %1 from the header will be used.\\Do you want to continue?', Comment = '%1 = the value of Fattura Document type from the header';
         InvalidCAPErr: Label 'The Post Code must contain exactly five numeric characters for FatturaPA.';
-        InvalidCompanyContactMsg: Label 'The %1 in Company Information must contain 5 to 12 Basic Latin characters after removing hyphens. The value will be omitted from the FatturaPA electronic invoice unless corrected.', Comment = '%1 = Company Information field caption';
+        InvalidCompanyContactMsg: Label 'The %1 in Company Information must contain 5 to 12 characters (digits and an optional leading +) after FatturaPA telephone number normalization. The value will be omitted from the electronic invoice unless corrected.', Comment = '%1 = Company Information field caption';
 
     [Scope('OnPrem')]
     procedure CollectDocumentInformation(var TempFatturaHeader: Record "Fattura Header" temporary; var TempFatturaLine: Record "Fattura Line" temporary; HeaderRecRef: RecordRef)
@@ -509,16 +509,34 @@ codeunit 12184 "Fattura Doc. Helper"
 
     internal procedure GetFatturaPATelFaxValue(Value: Text): Text
     var
-        Index: Integer;
+        Digits: Text;
+        Tab: Char;
+        CarriageReturn: Char;
+        LineFeed: Char;
     begin
-        Value := DelChr(Value, '=', '-');
-        if (StrLen(Value) < 5) or (StrLen(Value) > 12) then
+        // Remove known formatting characters, including XML whitespace, before checking the length.
+        Tab := 9;
+        CarriageReturn := 13;
+        LineFeed := 10;
+        Value := DelChr(Value, '=', ' -().' + Format(Tab) + Format(CarriageReturn) + Format(LineFeed));
+
+        // Use the compact international prefix without changing the dialed number.
+        if Value.StartsWith('00') then
+            Value := '+' + CopyStr(Value, 3);
+
+        // Do not silently concatenate extensions, alternative numbers, or other ambiguous content.
+        Digits := Value;
+        if Digits.StartsWith('+') then
+            Digits := CopyStr(Digits, 2);
+        if (Digits = '') or (DelChr(Digits, '=', '0123456789') <> '') then
             exit('');
 
-        // TelFaxType permits only Basic Latin characters.
-        for Index := 1 to StrLen(Value) do
-            if Value[Index] > 127 then
-                exit('');
+        // Preserve international notation when possible; use Italian national notation only to fit TelFaxType.
+        if (StrLen(Value) > 12) and Value.StartsWith('+39') then
+            Value := CopyStr(Value, 4);
+
+        if (StrLen(Value) < 5) or (StrLen(Value) > 12) then
+            exit('');
 
         exit(Value);
     end;

@@ -67,7 +67,7 @@ codeunit 144200 "FatturaPA Test"
         DescriptionTxt: Label 'Description Text';
         ExpectPhoneWarning: Boolean;
         ExpectFaxWarning: Boolean;
-        InvalidCompanyContactMsg: Label 'The %1 in Company Information must contain 5 to 12 Basic Latin characters after removing hyphens. The value will be omitted from the FatturaPA electronic invoice unless corrected.', Comment = '%1 = Company Information field caption';
+        InvalidCompanyContactMsg: Label 'The %1 in Company Information must contain 5 to 12 characters (digits and an optional leading +) after FatturaPA telephone number normalization. The value will be omitted from the electronic invoice unless corrected.', Comment = '%1 = Company Information field caption';
 
     [Test]
     [Scope('OnPrem')]
@@ -1524,6 +1524,135 @@ codeunit 144200 "FatturaPA Test"
         // [FEATURE] [Sales] [Invoice] [FatturaPA]
         // [SCENARIO] an empty contact group remains valid when hyphen removal leaves no phone number.
         VerifyExportedCompanyContacts('-----', '', '', '', '');
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithFormattedContactNumbersAndWhitespace()
+    var
+        Tab: Char;
+        CarriageReturn: Char;
+        LineFeed: Char;
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] Recognized telephone formatting and XML whitespace are removed before length validation.
+        // [GIVEN] The characters used to construct the test contact values.
+        Tab := 9;
+        CarriageReturn := 13;
+        LineFeed := 10;
+
+        VerifyExportedCompanyContacts(
+            '(06) 1234.5678', CopyStr('1' + Format(CarriageReturn) + Format(LineFeed) + '23' + Format(Tab) + '45', 1, 30), 'contact@example.com',
+            '0612345678', '12345');
+    end;
+
+    [Test]
+    [HandlerFunctions('CompanyContactWarningsPageHandler')]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithContactNumbersBelowMinimumAfterWhitespace()
+    var
+        Tab: Char;
+        CarriageReturn: Char;
+        LineFeed: Char;
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] CRLF and tab formatting cannot make an otherwise short number satisfy the minimum length.
+        // [GIVEN] The characters used to construct the test contact values.
+        Tab := 9;
+        CarriageReturn := 13;
+        LineFeed := 10;
+
+        VerifyExportedCompanyContacts(
+            CopyStr('1' + Format(CarriageReturn) + Format(LineFeed) + '23', 1, 30), CopyStr('12' + Format(Tab) + '34', 1, 30), 'contact@example.com',
+            '', '');
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithCompactInternationalContactPrefixes()
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] The 00 international prefix is converted to +, including international freephone numbers.
+        VerifyExportedCompanyContacts(
+            '00800 12345678', '0049 12345678', 'contact@example.com',
+            '+80012345678', '+4912345678');
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithItalianContactPrefixesRemovedToFit()
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] An overlength Italian international number is represented in national notation, preserving the landline zero.
+        VerifyExportedCompanyContacts(
+            '+39 06 12345678', '0039 333 1234567', 'contact@example.com',
+            '0612345678', '3331234567');
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithItalianContactPrefixesPreservedWhenFit()
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] Italian international notation is retained when it already fits the schema.
+        VerifyExportedCompanyContacts(
+            '+39 06 1234567', '0039 06 1234567', 'contact@example.com',
+            '+39061234567', '+39061234567');
+    end;
+
+    [Test]
+    [HandlerFunctions('CompanyContactWarningsPageHandler')]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithAmbiguousContactNumbers()
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] Extensions and alternative phone numbers are not silently concatenated.
+        VerifyExportedCompanyContacts(
+            '12345 ext. 67', '12345/67890', 'contact@example.com',
+            '', '');
+    end;
+
+    [Test]
+    [HandlerFunctions('CompanyContactWarningsPageHandler')]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithMisplacedContactPlusSigns()
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] A misplaced or repeated plus sign is rejected before any prefix shortening.
+        VerifyExportedCompanyContacts(
+            '12+3456', '+39+123456789012', 'contact@example.com',
+            '', '');
+    end;
+
+    [Test]
+    [HandlerFunctions('CompanyContactWarningsPageHandler')]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithContactNumbersStillTooLong()
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] Neither Italian national notation nor international prefix normalization may truncate a number.
+        VerifyExportedCompanyContacts(
+            '+39 1234567890123', '+49 1234567890', 'contact@example.com',
+            '', '');
+    end;
+
+    [Test]
+    [HandlerFunctions('CompanyContactWarningsPageHandler')]
+    [Scope('OnPrem')]
+    procedure ExportSalesInvoiceWithContactNumbersWithControlCharacters()
+    var
+        ControlCharacter: Char;
+        DeleteCharacter: Char;
+    begin
+        // [FEATURE] [Sales] [Invoice] [FatturaPA]
+        // [SCENARIO] Control characters other than recognized formatting whitespace are rejected.
+        // [GIVEN] The characters used to construct the test contact values.
+        ControlCharacter := 1;
+        DeleteCharacter := 127;
+
+        VerifyExportedCompanyContacts(
+            CopyStr('12345' + Format(ControlCharacter), 1, 30), CopyStr('12345' + Format(DeleteCharacter), 1, 30), 'contact@example.com',
+            '', '');
     end;
 
     [Test]
