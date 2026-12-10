@@ -1473,7 +1473,7 @@ codeunit 134804 "RED Test Unit for Purch Doc"
             PurchaseHeader[1].Get(PurchaseHeader[1]."Document Type", PurchaseHeader[1]."No.");
             if IsNullGuid(PurchaseHeader[1]."Job Queue Entry ID") then begin
                 if ErrorMessageManagement.GetErrors(TempErrorMessage) then
-                    Error(BatchPreparationErr, PurchaseHeader[1]."No.", TempErrorMessage.Description);
+                    Error(BatchPreparationErr, PurchaseHeader[1]."No.", TempErrorMessage.Message);
                 PurchaseHeader[1].TestField("Job Queue Entry ID");
             end;
             JobQueueEntry.Get(PurchaseHeader[1]."Job Queue Entry ID");

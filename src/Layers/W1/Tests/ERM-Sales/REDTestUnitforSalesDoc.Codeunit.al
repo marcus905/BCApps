@@ -1262,7 +1262,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
             SalesHeader[1].Get(SalesHeader[1]."Document Type", SalesHeader[1]."No.");
             if IsNullGuid(SalesHeader[1]."Job Queue Entry ID") then begin
                 if ErrorMessageManagement.GetErrors(TempErrorMessage) then
-                    Error(BatchPreparationErr, SalesHeader[1]."No.", TempErrorMessage.Description);
+                    Error(BatchPreparationErr, SalesHeader[1]."No.", TempErrorMessage.Message);
                 SalesHeader[1].TestField("Job Queue Entry ID");
             end;
             JobQueueEntry.Get(SalesHeader[1]."Job Queue Entry ID");
