@@ -31,6 +31,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         ZeroDeferralAmtErr: Label 'Deferral amounts cannot be 0. Line: %1, Deferral Template: %2.', Comment = '%1=The item number of the sales transaction line, %2=The Deferral Template Code';
         ConfirmCallOnceErr: Label 'Confirm should be called once.';
         DeferralLineQst: Label 'Do you want to update the deferral schedules for the lines?';
+        PreparedPostingDateErr: Label 'Prepared posting date for invoice %1.', Comment = '%1 = Draft invoice number';
 
     [Test]
     [Scope('OnPrem')]
@@ -1188,7 +1189,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
             for Index := 1 to ArrayLen(SalesHeader) do
                 Assert.AreEqual(
                     NewPostingDate, PreparedPostingDates[Index],
-                    StrSubstNo('Prepared posting date for invoice %1.', SalesHeader[Index]."No."));
+                    StrSubstNo(PreparedPostingDateErr, SalesHeader[Index]."No."));
 
         ExpectedDeferralDate := OriginalPostingDate;
         if UpdateDeferrals then

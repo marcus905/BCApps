@@ -28,6 +28,7 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         ZeroDeferralAmtErr: Label 'Deferral amounts cannot be 0. Line: %1, Deferral Template: %2.', Comment = '%1=The item number of the sales transaction line, %2=The Deferral Template Code';
         ConfirmCallOnceErr: Label 'Confirm should be called once.';
         DeferralLineQst: Label 'do you want to update the deferral schedules for the lines with this date?';
+        PreparedPostingDateErr: Label 'Prepared posting date for invoice %1.', Comment = '%1 = Draft invoice number';
 
     [Test]
     [Scope('OnPrem')]
@@ -1286,6 +1287,137 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         // [THEN] There is a pair of initial deferral G/L Entries for a posting account (TFS 258121)
         VerifyInvoicePostedDeferrals(DocNo1, DeferralTemplateCode, AccNo, PurchaseHeader1."Posting Date", AmtToDefer1);
         VerifyInvoicePostedDeferrals(DocNo2, DeferralTemplateCode, AccNo, PurchaseHeader2."Posting Date", AmtToDefer2);
+    end;
+
+    [Test]
+    [HandlerFunctions('BatchPostPurchaseInvoicesReportHandler,MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingDateWithDeferralConfirmNoSynchronously()
+    begin
+        VerifyReplacementDateWithDeferrals(false, false, false);
+    end;
+
+    [Test]
+    [HandlerFunctions('BatchPostPurchaseInvoicesReportHandler,MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingDateWithDeferralConfirmYesInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, true, true);
+    end;
+
+    [Test]
+    [HandlerFunctions('BatchPostPurchaseInvoicesReportHandler,MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingDateWithDeferralConfirmNoWhenSchedulingBatch()
+    begin
+        VerifyReplacementDateWithDeferrals(true, false, true);
+    end;
+
+    [Test]
+    [HandlerFunctions('BatchPostPurchaseInvoicesReportHandler,MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingDateWithDeferralConfirmNoInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, false, false);
+    end;
+
+    local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean)
+    var
+        PurchaseHeader: array[2] of Record "Purchase Header";
+        PurchaseLine: Record "Purchase Line";
+        PurchasesPayablesSetup: Record "Purchases & Payables Setup";
+        NoSeries: Record "No. Series";
+        NoSeriesLine: Record "No. Series Line";
+        JobQueueEntry: Record "Job Queue Entry";
+        PurchInvHeader: Record "Purch. Inv. Header";
+        LibraryJobQueue: Codeunit "Library - Job Queue";
+        DeferralTemplateCode: Code[10];
+        ItemNo: Code[20];
+        PostedInvoiceNo: Code[20];
+        OriginalPostingDate: Date;
+        NewPostingDate: Date;
+        ExpectedDeferralDate: Date;
+        PreparedPostingDates: array[2] of Date;
+        AmountToDefer: array[2] of Decimal;
+        Index: Integer;
+    begin
+        // [SCENARIO] Replacing invoice posting dates is independent of the deferral schedule confirmation.
+        Initialize();
+        LibraryPurchase.SetPostWithJobQueue(BackgroundPosting);
+        LibraryPurchase.SetPostAndPrintWithJobQueue(false);
+        PurchasesPayablesSetup.Get();
+        PurchasesPayablesSetup."Receipt on Invoice" := false;
+        PurchasesPayablesSetup.Modify();
+
+        // [GIVEN] Two invoices on the same original date with deferrals and an isolated ordinary posting series.
+        // Isolate posting number allocation from any shared number-series state.
+        OriginalPostingDate := SetDateDay(1, WorkDate());
+        CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Straight-Line", StartDate::"Posting Date", 2);
+        LibraryUtility.CreateNoSeries(NoSeries, true, false, false);
+        LibraryUtility.CreateNoSeriesLine(
+            NoSeriesLine, NoSeries.Code, CopyStr(NoSeries.Code + '00001', 1, MaxStrLen(NoSeriesLine."Starting No.")),
+            CopyStr(NoSeries.Code + '99999', 1, MaxStrLen(NoSeriesLine."Ending No.")));
+        for Index := 1 to ArrayLen(PurchaseHeader) do begin
+            CreatePurchDocWithLine(
+                PurchaseHeader[Index], PurchaseLine, PurchaseHeader[Index]."Document Type"::Invoice,
+                PurchaseLine.Type::Item, ItemNo, OriginalPostingDate);
+            PurchaseHeader[Index]."Posting No. Series" := NoSeries.Code;
+            PurchaseHeader[Index].Modify(true);
+            AmountToDefer[Index] := PurchaseLine.GetDeferralAmount();
+        end;
+
+        if BackgroundPosting then begin
+            BindSubscription(LibraryJobQueue);
+            LibraryJobQueue.SetDoNotSkipProcessBatchInBackground(true);
+        end;
+
+        // [WHEN] Replace Posting Date and answer Yes or No to the deferral schedule confirmation.
+        RunBatchPostReport(
+            NewPostingDate, OriginalPostingDate, UpdateDeferrals,
+            PurchaseHeader[1]."No.", PurchaseHeader[2]."No.", Report::"Batch Post Purchase Invoices");
+
+        if BackgroundPosting then begin
+            // Verify that this is a single batch job, not two individual posting jobs.
+            PurchaseHeader[1].Get(PurchaseHeader[1]."Document Type", PurchaseHeader[1]."No.");
+            JobQueueEntry.Get(PurchaseHeader[1]."Job Queue Entry ID");
+            JobQueueEntry.TestField("Object ID to Run", Codeunit::"Purch Post Batch via Job Queue");
+            for Index := 1 to ArrayLen(PurchaseHeader) do begin
+                PurchaseHeader[Index].Get(PurchaseHeader[Index]."Document Type", PurchaseHeader[Index]."No.");
+                PurchaseHeader[Index].TestField("Job Queue Entry ID", JobQueueEntry.ID);
+                PurchaseHeader[Index].TestField("Job Queue Status", PurchaseHeader[Index]."Job Queue Status"::"Scheduled for Posting");
+                PreparedPostingDates[Index] := PurchaseHeader[Index]."Posting Date";
+            end;
+
+            // Execute the actual batch posting codeunit before checking the captured preparation state.
+            Codeunit.Run(Codeunit::"Purch Post Batch via Job Queue", JobQueueEntry);
+            UnbindSubscription(LibraryJobQueue);
+        end;
+
+        // [THEN] The confirmation is requested only once for the batch.
+        Assert.AreEqual(1, LibraryVariableStorage.DequeueInteger(), ConfirmCallOnceErr);
+
+        if VerifyPreparedDates then
+            for Index := 1 to ArrayLen(PurchaseHeader) do
+                Assert.AreEqual(
+                    NewPostingDate, PreparedPostingDates[Index],
+                    StrSubstNo(PreparedPostingDateErr, PurchaseHeader[Index]."No."));
+
+        ExpectedDeferralDate := OriginalPostingDate;
+        if UpdateDeferrals then
+            ExpectedDeferralDate := NewPostingDate;
+
+        // [THEN] Both posted invoices have the replacement date; the confirmation only controls the deferral schedule.
+        PostedInvoiceNo := NoSeriesLine."Starting No.";
+        for Index := 1 to ArrayLen(PurchaseHeader) do begin
+            PurchInvHeader.Get(PostedInvoiceNo);
+            PurchInvHeader.TestField("Buy-from Vendor No.", PurchaseHeader[Index]."Buy-from Vendor No.");
+            PurchInvHeader.TestField("Posting Date", NewPostingDate);
+            VerifyInvoicePostedDeferrals(
+                PostedInvoiceNo, DeferralTemplateCode, GetDeferralTemplateAccount(DeferralTemplateCode),
+                ExpectedDeferralDate, AmountToDefer[Index]);
+            PostedInvoiceNo := CopyStr(IncStr(PostedInvoiceNo), 1, MaxStrLen(PostedInvoiceNo));
+        end;
+        LibraryVariableStorage.AssertEmpty();
     end;
 
     [Test]
