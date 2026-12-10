@@ -1370,6 +1370,71 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Purchase Document Type"::"Credit Memo", false, false);
     end;
 
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnOpenPurchaseInvoiceDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(false);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnReleasedPurchaseInvoiceDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(true);
+    end;
+
+    local procedure VerifyPurchaseDeferralUpdateDuringPreparation(ReleaseBeforeUpdate: Boolean)
+    var
+        PurchaseHeader: Record "Purchase Header";
+        PurchaseLine: Record "Purchase Line";
+        DeferralTemplateCode: Code[10];
+        ItemNo: Code[20];
+        OriginalPostingDate: Date;
+        NewPostingDate: Date;
+        BatchConfirm: Option " ",Skip,Update;
+        OriginalAmountToDefer: Decimal;
+    begin
+        // [SCENARIO] Applying a previously confirmed deferral update during purchase batch preparation.
+        Initialize();
+
+        // [GIVEN] Two equal monthly periods and a replacement date within the original month.
+        // Equal per Period avoids the extra partial month produced by Straight-Line.
+        OriginalPostingDate := SetDateDay(1, WorkDate());
+        NewPostingDate := OriginalPostingDate + 1;
+        CreateItemWithDefaultDeferralCode(
+            DeferralTemplateCode, ItemNo, CalcMethod::"Equal per Period", StartDate::"Posting Date", 2);
+        CreatePurchDocWithLine(
+            PurchaseHeader, PurchaseLine, PurchaseHeader."Document Type"::Invoice,
+            PurchaseLine.Type::Item, ItemNo, OriginalPostingDate);
+        OriginalAmountToDefer := PurchaseLine.GetDeferralAmount();
+        ValidateDeferralSchedule(
+            PurchaseHeader."Document Type", PurchaseHeader."No.", PurchaseLine."Line No.",
+            DeferralTemplateCode, OriginalPostingDate, OriginalAmountToDefer, 2);
+
+        if ReleaseBeforeUpdate then begin
+            LibraryPurchase.ReleasePurchaseDocument(PurchaseHeader);
+            PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
+            PurchaseHeader.TestField(Status, PurchaseHeader.Status::Released);
+        end;
+        Commit();
+
+        // [WHEN] The batch already has a Yes decision; call the actual preparation method without a job queue.
+        BatchConfirm := BatchConfirm::Update;
+        PurchaseHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, true, NewPostingDate, false, 0D);
+
+        // [THEN] The persisted posting date and schedule reflect the replacement.
+        PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
+        PurchaseHeader.TestField("Posting Date", NewPostingDate);
+        ValidateDeferralSchedule(
+            PurchaseHeader."Document Type", PurchaseHeader."No.", PurchaseLine."Line No.",
+            DeferralTemplateCode, NewPostingDate, OriginalAmountToDefer, 2);
+        if ReleaseBeforeUpdate then
+            PurchaseHeader.TestField(Status, PurchaseHeader.Status::Released)
+        else
+            PurchaseHeader.TestField(Status, PurchaseHeader.Status::Open);
+    end;
+
     local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean; DocumentType: Enum "Purchase Document Type"; ReplaceDocumentDate: Boolean; ReplaceVATDateOnly: Boolean)
     var
         PurchaseHeader: array[2] of Record "Purchase Header";
@@ -1416,7 +1481,11 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         // [GIVEN] Two documents on the same original date with deferrals and an isolated ordinary posting series.
         // Isolate posting number allocation from any shared number-series state.
         OriginalPostingDate := SetDateDay(1, WorkDate());
-        CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Straight-Line", StartDate::"Posting Date", 2);
+        // Keep Confirm Yes controls within two months, avoiding a possible extra licensed-date restriction.
+        if UpdateDeferrals then
+            CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Equal per Period", StartDate::"Posting Date", 2)
+        else
+            CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Straight-Line", StartDate::"Posting Date", 2);
         LibraryUtility.CreateNoSeries(NoSeries, true, false, false);
         LibraryUtility.CreateNoSeriesLine(
             NoSeriesLine, NoSeries.Code, CopyStr(NoSeries.Code + '00001', 1, MaxStrLen(NoSeriesLine."Starting No.")),
@@ -1450,17 +1519,19 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         end;
 
         // [WHEN] Replace dates and answer Yes or No to the deferral schedule confirmation.
-        if (DocumentType = DocumentType::Invoice) and not ReplaceDocumentDate and not ReplaceVATDateOnly then
-            RunBatchPostReport(
-                NewPostingDate, OriginalPostingDate, UpdateDeferrals,
-                PurchaseHeader[1]."No.", PurchaseHeader[2]."No.", Report::"Batch Post Purchase Invoices")
-        else begin
+        NewPostingDate := CalcDate('<+1M>', OriginalPostingDate);
+        if UpdateDeferrals then
+            NewPostingDate := OriginalPostingDate + 1;
+        PurchaseHeaderToPost.SetRange("Document Type", DocumentType);
+        PurchaseHeaderToPost.SetFilter("No.", '%1|%2', PurchaseHeader[1]."No.", PurchaseHeader[2]."No.");
+        if (DocumentType = DocumentType::Invoice) and not ReplaceDocumentDate and not ReplaceVATDateOnly then begin
+            SetupBatchPostingReportParameters(NewPostingDate, UpdateDeferrals);
+            Commit();
+            Report.Run(Report::"Batch Post Purchase Invoices", true, false, PurchaseHeaderToPost);
+        end else begin
             // Use the batch API to supply the independent replacement flags explicitly.
-            NewPostingDate := CalcDate('<+1M>', OriginalPostingDate);
             LibraryVariableStorage.Enqueue(0);
             LibraryVariableStorage.Enqueue(UpdateDeferrals);
-            PurchaseHeaderToPost.SetRange("Document Type", DocumentType);
-            PurchaseHeaderToPost.SetFilter("No.", '%1|%2', PurchaseHeader[1]."No.", PurchaseHeader[2]."No.");
             BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"Replace VAT Date", ReplaceVATDateOnly);
             BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"VAT Date", NewPostingDate);
             BatchPostMgt.RunBatch(
