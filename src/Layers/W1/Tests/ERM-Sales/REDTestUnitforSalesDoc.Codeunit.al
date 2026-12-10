@@ -32,6 +32,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         ConfirmCallOnceErr: Label 'Confirm should be called once.';
         DeferralLineQst: Label 'Do you want to update the deferral schedules for the lines?';
         PreparedPostingDateErr: Label 'Prepared posting date for invoice %1.', Comment = '%1 = Draft invoice number';
+        BatchPreparationErr: Label 'Document %1 was not scheduled for posting: %2', Comment = '%1 = Document number, %2 = Preparation error';
 
     [Test]
     [Scope('OnPrem')]
@@ -1082,7 +1083,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
     [Scope('OnPrem')]
     procedure ReplacePostingDateWithDeferralConfirmNoSynchronously()
     begin
-        VerifyReplacementDateWithDeferrals(false, false, false);
+        VerifyReplacementDateWithDeferrals(false, false, false, Enum::"Sales Document Type"::Invoice, false, false);
     end;
 
     [Test]
@@ -1090,7 +1091,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
     [Scope('OnPrem')]
     procedure ReplacePostingDateWithDeferralConfirmYesInBatchJob()
     begin
-        VerifyReplacementDateWithDeferrals(true, true, true);
+        VerifyReplacementDateWithDeferrals(true, true, true, Enum::"Sales Document Type"::Invoice, false, false);
     end;
 
     [Test]
@@ -1098,7 +1099,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
     [Scope('OnPrem')]
     procedure ReplacePostingDateWithDeferralConfirmNoWhenSchedulingBatch()
     begin
-        VerifyReplacementDateWithDeferrals(true, false, true);
+        VerifyReplacementDateWithDeferrals(true, false, true, Enum::"Sales Document Type"::Invoice, false, false);
     end;
 
     [Test]
@@ -1106,19 +1107,75 @@ codeunit 134805 "RED Test Unit for Sales Doc"
     [Scope('OnPrem')]
     procedure ReplacePostingDateWithDeferralConfirmNoInBatchJob()
     begin
-        VerifyReplacementDateWithDeferrals(true, false, false);
+        VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Sales Document Type"::Invoice, false, false);
     end;
 
-    local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean)
+    [Test]
+    [HandlerFunctions('MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingAndDocumentDateWithDeferralConfirmNoInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Sales Document Type"::Invoice, true, false);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingAndDocumentDateWithDeferralConfirmYesInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, true, false, Enum::"Sales Document Type"::Invoice, true, false);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplaceVATDateWithDeferralConfirmNoInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Sales Document Type"::Invoice, false, true);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplaceVATDateWithDeferralConfirmYesInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, true, false, Enum::"Sales Document Type"::Invoice, false, true);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingDateOnOrdersWithDeferralConfirmNoInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Sales Document Type"::Order, false, false);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler,ConfirmHandler')]
+    [Scope('OnPrem')]
+    procedure ReplacePostingDateOnCreditMemosWithDeferralConfirmNoInBatchJob()
+    begin
+        VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Sales Document Type"::"Credit Memo", false, false);
+    end;
+
+    local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean; DocumentType: Enum "Sales Document Type"; ReplaceDocumentDate: Boolean; ReplaceVATDateOnly: Boolean)
     var
         SalesHeader: array[2] of Record "Sales Header";
+        SalesHeaderToPost: Record "Sales Header";
         SalesLine: Record "Sales Line";
         SalesReceivablesSetup: Record "Sales & Receivables Setup";
+        GeneralLedgerSetup: Record "General Ledger Setup";
         NoSeries: Record "No. Series";
         NoSeriesLine: Record "No. Series Line";
+        MovementNoSeries: Record "No. Series";
+        MovementNoSeriesLine: Record "No. Series Line";
         JobQueueEntry: Record "Job Queue Entry";
         SalesInvoiceHeader: Record "Sales Invoice Header";
+        SalesCrMemoHeader: Record "Sales Cr.Memo Header";
+        TempErrorMessage: Record "Error Message" temporary;
         LibraryUtility: Codeunit "Library - Utility";
+        BatchPostMgt: Codeunit "Sales Batch Post Mgt.";
+        ErrorMessageManagement: Codeunit "Error Message Management";
         LibraryJobQueue: Codeunit "Library - Job Queue";
         DeferralTemplateCode: Code[10];
         ItemNo: Code[20];
@@ -1126,6 +1183,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         OriginalPostingDate: Date;
         NewPostingDate: Date;
         ExpectedDeferralDate: Date;
+        ExpectedPostingDate: Date;
         PreparedPostingDates: array[2] of Date;
         AmountToDefer: array[2] of Decimal;
         Index: Integer;
@@ -1136,9 +1194,15 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         LibrarySales.SetPostAndPrintWithJobQueue(false);
         SalesReceivablesSetup.Get();
         SalesReceivablesSetup."Shipment on Invoice" := false;
+        SalesReceivablesSetup."Return Receipt on Credit Memo" := false;
         SalesReceivablesSetup.Modify();
+        if ReplaceVATDateOnly then begin
+            GeneralLedgerSetup.Get();
+            GeneralLedgerSetup.Validate("VAT Reporting Date Usage", GeneralLedgerSetup."VAT Reporting Date Usage"::Enabled);
+            GeneralLedgerSetup.Modify(true);
+        end;
 
-        // [GIVEN] Two invoices on the same original date with deferrals and an isolated ordinary posting series.
+        // [GIVEN] Two documents on the same original date with deferrals and an isolated ordinary posting series.
         // An ordinary series isolates the deferral behavior from chronological batch ordering.
         OriginalPostingDate := SetDateDay(1, WorkDate());
         CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Straight-Line", StartDate::"Posting Date", 2);
@@ -1146,28 +1210,61 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         LibraryUtility.CreateNoSeriesLine(
             NoSeriesLine, NoSeries.Code, CopyStr(NoSeries.Code + '00001', 1, MaxStrLen(NoSeriesLine."Starting No.")),
             CopyStr(NoSeries.Code + '99999', 1, MaxStrLen(NoSeriesLine."Ending No.")));
+        if DocumentType = DocumentType::Order then begin
+            LibraryUtility.CreateNoSeries(MovementNoSeries, true, false, false);
+            LibraryUtility.CreateNoSeriesLine(
+                MovementNoSeriesLine, MovementNoSeries.Code, CopyStr(MovementNoSeries.Code + '00001', 1, MaxStrLen(MovementNoSeriesLine."Starting No.")),
+                CopyStr(MovementNoSeries.Code + '99999', 1, MaxStrLen(MovementNoSeriesLine."Ending No.")));
+        end;
         for Index := 1 to ArrayLen(SalesHeader) do begin
             CreateSalesDocWithLine(
-                SalesHeader[Index], SalesLine, SalesHeader[Index]."Document Type"::Invoice,
+                SalesHeader[Index], SalesLine, DocumentType,
                 SalesLine.Type::Item, ItemNo, OriginalPostingDate);
             SalesHeader[Index]."Posting No. Series" := NoSeries.Code;
+            if DocumentType = DocumentType::Order then
+                SalesHeader[Index]."Shipping No. Series" := MovementNoSeries.Code;
+            if ReplaceDocumentDate then
+                SalesHeader[Index]."Document Date" := OriginalPostingDate;
+            if ReplaceVATDateOnly then
+                SalesHeader[Index]."VAT Reporting Date" := OriginalPostingDate;
             SalesHeader[Index].Modify(true);
             AmountToDefer[Index] := SalesLine.GetDeferralAmount();
         end;
 
         if BackgroundPosting then begin
             BindSubscription(LibraryJobQueue);
+            LibraryJobQueue.SetDoNotHandleCodeunitJobQueueEnqueueEvent(false);
+            LibraryJobQueue.SetDoNotHandleTableJobQueueEntryEvent(false);
             LibraryJobQueue.SetDoNotSkipProcessBatchInBackground(true);
         end;
 
-        // [WHEN] Replace Posting Date and answer Yes or No to the deferral schedule confirmation.
-        RunBatchPostReport(
-            NewPostingDate, OriginalPostingDate, UpdateDeferrals,
-            SalesHeader[1]."No.", SalesHeader[2]."No.", Report::"Batch Post Sales Invoices");
+        // [WHEN] Replace dates and answer Yes or No to the deferral schedule confirmation.
+        if (DocumentType = DocumentType::Invoice) and not ReplaceDocumentDate and not ReplaceVATDateOnly then
+            RunBatchPostReport(
+                NewPostingDate, OriginalPostingDate, UpdateDeferrals,
+                SalesHeader[1]."No.", SalesHeader[2]."No.", Report::"Batch Post Sales Invoices")
+        else begin
+            // Use the batch API to supply the independent replacement flags explicitly.
+            NewPostingDate := CalcDate('<+1M>', OriginalPostingDate);
+            LibraryVariableStorage.Enqueue(0);
+            LibraryVariableStorage.Enqueue(UpdateDeferrals);
+            SalesHeaderToPost.SetRange("Document Type", DocumentType);
+            SalesHeaderToPost.SetFilter("No.", '%1|%2', SalesHeader[1]."No.", SalesHeader[2]."No.");
+            BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"Replace VAT Date", ReplaceVATDateOnly);
+            BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"VAT Date", NewPostingDate);
+            BatchPostMgt.RunBatch(
+                SalesHeaderToPost, not ReplaceVATDateOnly, NewPostingDate, ReplaceDocumentDate, false,
+                DocumentType = DocumentType::Order, true);
+        end;
 
         if BackgroundPosting then begin
             // Verify that this is a single batch job, not two individual posting jobs.
             SalesHeader[1].Get(SalesHeader[1]."Document Type", SalesHeader[1]."No.");
+            if IsNullGuid(SalesHeader[1]."Job Queue Entry ID") then begin
+                if ErrorMessageManagement.GetErrors(TempErrorMessage) then
+                    Error(BatchPreparationErr, SalesHeader[1]."No.", TempErrorMessage.Description);
+                SalesHeader[1].TestField("Job Queue Entry ID");
+            end;
             JobQueueEntry.Get(SalesHeader[1]."Job Queue Entry ID");
             JobQueueEntry.TestField("Object ID to Run", Codeunit::"Sales Post Batch via Job Queue");
             for Index := 1 to ArrayLen(SalesHeader) do begin
@@ -1191,19 +1288,35 @@ codeunit 134805 "RED Test Unit for Sales Doc"
                     NewPostingDate, PreparedPostingDates[Index],
                     StrSubstNo(PreparedPostingDateErr, SalesHeader[Index]."No."));
 
+        ExpectedPostingDate := NewPostingDate;
+        if ReplaceVATDateOnly then
+            ExpectedPostingDate := OriginalPostingDate;
         ExpectedDeferralDate := OriginalPostingDate;
         if UpdateDeferrals then
-            ExpectedDeferralDate := NewPostingDate;
+            ExpectedDeferralDate := ExpectedPostingDate;
 
         // [THEN] Both posted invoices have the replacement date; the confirmation only controls the deferral schedule.
         PostedInvoiceNo := NoSeriesLine."Starting No.";
         for Index := 1 to ArrayLen(SalesHeader) do begin
-            SalesInvoiceHeader.Get(PostedInvoiceNo);
-            SalesInvoiceHeader.TestField("Sell-to Customer No.", SalesHeader[Index]."Sell-to Customer No.");
-            SalesInvoiceHeader.TestField("Posting Date", NewPostingDate);
-            VerifyPostedInvoiceDeferralsAndGL(
-                PostedInvoiceNo, DeferralTemplateCode, GetDeferralTemplateAccount(DeferralTemplateCode),
-                AmountToDefer[Index], AmountToDefer[Index], 2, 3, ExpectedDeferralDate, false);
+            if DocumentType = DocumentType::"Credit Memo" then begin
+                SalesCrMemoHeader.Get(PostedInvoiceNo);
+                SalesCrMemoHeader.TestField("Sell-to Customer No.", SalesHeader[Index]."Sell-to Customer No.");
+                SalesCrMemoHeader.TestField("Posting Date", ExpectedPostingDate);
+                VerifyPostedCrMemosDeferralsAndGL(
+                    SalesDocType::"Posted Credit Memo", PostedInvoiceNo, DeferralTemplateCode, GetDeferralTemplateAccount(DeferralTemplateCode),
+                    AmountToDefer[Index], AmountToDefer[Index], 2, 3, ExpectedDeferralDate);
+            end else begin
+                SalesInvoiceHeader.Get(PostedInvoiceNo);
+                SalesInvoiceHeader.TestField("Sell-to Customer No.", SalesHeader[Index]."Sell-to Customer No.");
+                if ReplaceDocumentDate then
+                    SalesInvoiceHeader.TestField("Document Date", NewPostingDate);
+                if ReplaceVATDateOnly then
+                    SalesInvoiceHeader.TestField("VAT Reporting Date", NewPostingDate);
+                SalesInvoiceHeader.TestField("Posting Date", ExpectedPostingDate);
+                VerifyPostedInvoiceDeferralsAndGL(
+                    PostedInvoiceNo, DeferralTemplateCode, GetDeferralTemplateAccount(DeferralTemplateCode),
+                    AmountToDefer[Index], AmountToDefer[Index], 2, 3, ExpectedDeferralDate, false);
+            end;
             PostedInvoiceNo := CopyStr(IncStr(PostedInvoiceNo), 1, MaxStrLen(PostedInvoiceNo));
         end;
         LibraryVariableStorage.AssertEmpty();
@@ -2588,6 +2701,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         LibraryERMCountryData.UpdateSalesReceivablesSetup();
         LibraryERMCountryData.UpdateGeneralPostingSetup();
         LibrarySetupStorage.Save(DATABASE::"Sales & Receivables Setup");
+        LibrarySetupStorage.Save(DATABASE::"General Ledger Setup");
         isInitialized := true;
         Commit();
         LibraryTestInitialize.OnAfterTestSuiteInitialize(CODEUNIT::"RED Test Unit for Sales Doc");
