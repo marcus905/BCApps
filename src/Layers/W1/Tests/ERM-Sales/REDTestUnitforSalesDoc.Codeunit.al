@@ -1188,17 +1188,31 @@ codeunit 134805 "RED Test Unit for Sales Doc"
     [HandlerFunctions('MessageHandler')]
     procedure BatchVATDateOnlyWithoutDeferrals()
     begin
-        VerifyIndependentDatesWithoutDeferrals(true);
+        VerifyIndependentDatesWithoutDeferrals(true, false);
     end;
 
     [Test]
     [HandlerFunctions('MessageHandler')]
     procedure BatchDocumentDateWithMatchingPostingDate()
     begin
-        VerifyIndependentDatesWithoutDeferrals(false);
+        VerifyIndependentDatesWithoutDeferrals(false, false);
     end;
 
-    local procedure VerifyIndependentDatesWithoutDeferrals(ReplaceVATDate: Boolean)
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    procedure BatchVATDateOnlyWithoutDeferralsInJobQueue()
+    begin
+        VerifyIndependentDatesWithoutDeferrals(true, true);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    procedure BatchDocumentDateWithMatchingPostingDateInJobQueue()
+    begin
+        VerifyIndependentDatesWithoutDeferrals(false, true);
+    end;
+
+    local procedure VerifyIndependentDatesWithoutDeferrals(ReplaceVATDate: Boolean; BackgroundPosting: Boolean)
     var
         SalesHeader: Record "Sales Header";
         SalesLine: Record "Sales Line";
@@ -1207,11 +1221,13 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         BatchPostMgt: Codeunit "Sales Batch Post Mgt.";
         Item: Record Item;
         LibraryInventoryLocal: Codeunit "Library - Inventory";
+        LibraryJobQueue: Codeunit "Library - Job Queue";
+        JobQueueEntry: Record "Job Queue Entry";
         OriginalDate: Date;
         ReplacementDate: Date;
     begin
         Initialize();
-        LibrarySales.SetPostWithJobQueue(false);
+        LibrarySales.SetPostWithJobQueue(BackgroundPosting);
         LibrarySales.SetPostAndPrintWithJobQueue(false);
         GLSetup.Get();
         GLSetup.Validate("VAT Reporting Date Usage", GLSetup."VAT Reporting Date Usage"::Enabled);
@@ -1223,10 +1239,24 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         SalesHeader."VAT Reporting Date" := OriginalDate;
         SalesHeader."Document Date" := OriginalDate - 1;
         SalesHeader.Modify(true);
+        if BackgroundPosting then begin
+            BindSubscription(LibraryJobQueue);
+            LibraryJobQueue.SetDoNotHandleCodeunitJobQueueEnqueueEvent(false);
+            LibraryJobQueue.SetDoNotHandleTableJobQueueEntryEvent(false);
+            LibraryJobQueue.SetDoNotSkipProcessBatchInBackground(true);
+        end;
         SalesHeader.SetRecFilter();
         BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"Replace VAT Date", ReplaceVATDate);
         BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"VAT Date", ReplacementDate);
         BatchPostMgt.RunBatch(SalesHeader, not ReplaceVATDate, OriginalDate, not ReplaceVATDate, false, false, true);
+        if BackgroundPosting then begin
+            SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+            SalesHeader.TestField("Job Queue Entry ID");
+            JobQueueEntry.Get(SalesHeader."Job Queue Entry ID");
+            JobQueueEntry.TestField("Object ID to Run", Codeunit::"Sales Post Batch via Job Queue");
+            Codeunit.Run(Codeunit::"Sales Post Batch via Job Queue", JobQueueEntry);
+            UnbindSubscription(LibraryJobQueue);
+        end;
         SalesInvoiceHeader.SetRange("Pre-Assigned No.", SalesHeader."No.");
         SalesInvoiceHeader.FindFirst();
         if ReplaceVATDate then
