@@ -33,6 +33,66 @@ codeunit 134804 "RED Test Unit for Purch Doc"
 
     [Test]
     [Scope('OnPrem')]
+    procedure DeferralPreparationRefreshesCurrencyFactor()
+    var
+        PurchaseHeader: Record "Purchase Header";
+        PurchaseLine: Record "Purchase Line";
+        Currency: Record Currency;
+        CurrencyExchangeRate: Record "Currency Exchange Rate";
+        LibraryERMLocal: Codeunit "Library - ERM";
+        DeferralTemplateCode: Code[10];
+        ItemNo: Code[20];
+        OriginalDate: Date;
+        ReplacementDate: Date;
+        BatchConfirm: Option " ",Skip,Update;
+        ExpectedFactor: Decimal;
+    begin
+        Initialize();
+        OriginalDate := SetDateDay(1, WorkDate());
+        ReplacementDate := OriginalDate + 1;
+        LibraryERMLocal.CreateCurrency(Currency);
+        LibraryERMLocal.CreateExchangeRate(Currency.Code, OriginalDate, 100, 100);
+        LibraryERMLocal.CreateExchangeRate(Currency.Code, ReplacementDate, 200, 100);
+        CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Equal per Period", StartDate::"Posting Date", 2);
+        CreatePurchDocWithLine(PurchaseHeader, PurchaseLine, PurchaseHeader."Document Type"::Invoice, PurchaseLine.Type::Item, ItemNo, OriginalDate);
+        PurchaseHeader.Validate("Currency Code", Currency.Code);
+        PurchaseHeader.Modify(true);
+        ExpectedFactor := CurrencyExchangeRate.ExchangeRate(ReplacementDate, Currency.Code);
+        Assert.AreNotEqual(ExpectedFactor, PurchaseHeader."Currency Factor", 'Fixture must have different exchange rates.');
+        BatchConfirm := BatchConfirm::Update;
+        PurchaseHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, true, ReplacementDate, false, 0D);
+        PurchaseHeader.BatchConfirmUpdatePostingDate(true, ReplacementDate, false);
+        PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
+        PurchaseHeader.TestField("Posting Date", ReplacementDate);
+        PurchaseHeader.TestField("Currency Factor", ExpectedFactor);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure ReleasedPurchaseOrderRejectsSkippedDeferralDateChange()
+    var
+        PurchaseHeader: Record "Purchase Header";
+        PurchaseLine: Record "Purchase Line";
+        DeferralTemplateCode: Code[10];
+        ItemNo: Code[20];
+        OriginalDate: Date;
+        BatchConfirm: Option " ",Skip,Update;
+    begin
+        Initialize();
+        OriginalDate := SetDateDay(1, WorkDate());
+        CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Equal per Period", StartDate::"Posting Date", 2);
+        CreatePurchDocWithLine(PurchaseHeader, PurchaseLine, PurchaseHeader."Document Type"::Order, PurchaseLine.Type::Item, ItemNo, OriginalDate);
+        LibraryPurchase.ReleasePurchaseDocument(PurchaseHeader);
+        PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
+        PurchaseHeader.TestField(Status, PurchaseHeader.Status::Released);
+        BatchConfirm := BatchConfirm::Skip;
+        asserterror PurchaseHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, true, OriginalDate + 1, false, 0D);
+        PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
+        PurchaseHeader.TestField("Posting Date", OriginalDate);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
     procedure TestPurchaseOrderWithItem()
     var
         PurchaseHeader: Record "Purchase Header";
