@@ -59,6 +59,44 @@ codeunit 139883 "E-Doc Process Test"
 
 
     [Test]
+    [HandlerFunctions('ConfirmResetDraft')]
+    procedure ResetDraftRetainsCustomVendorProvider()
+    var
+        EDocument: Record "E-Document";
+        DraftHeader: Record "E-Document Purchase Header";
+        CustomVendor: Record Vendor;
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocImport: Codeunit "E-Doc. Import";
+        EDocumentHelper: Codeunit "E-Document Helper";
+        DraftPage: TestPage "E-Document Purchase Draft";
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Read into Draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, 'peppol/peppol-invoice-0.xml', Parameters), 'Initial read must succeed.');
+        LibraryPurchase.CreateVendor(CustomVendor);
+        CustomVendor.Name := CopyStr('Reset provider ' + Format(EDocument."Entry No"), 1, MaxStrLen(CustomVendor.Name));
+        CustomVendor.Modify(true);
+        DraftHeader.Get(EDocument."Entry No");
+        DraftHeader."[BC] Vendor No." := '';
+        DraftHeader.Modify();
+        Parameters."Step to Run" := "Import E-Document Steps"::"Prepare draft";
+        Parameters."Processing Customizations" := "E-Doc. Proc. Customizations"::"Mock Reset Vendor Provider";
+        Assert.IsTrue(EDocImport.ProcessIncomingEDocument(EDocument, Parameters), 'Custom preparation must succeed.');
+        DraftHeader.Get(EDocument."Entry No");
+        DraftHeader.TestField("[BC] Vendor No.", CustomVendor."No.");
+        // Force vendor resolution on reset rather than allowing a stale assignment to mask the provider selection.
+        DraftHeader."[BC] Vendor No." := '';
+        DraftHeader.Modify();
+        EDocument.Get(EDocument."Entry No");
+        DraftPage.Trap();
+        EDocumentHelper.OpenDraftPage(EDocument);
+        DraftPage.ResetDraftDocument.Invoke();
+        DraftPage.Close();
+        DraftHeader.Get(EDocument."Entry No");
+        DraftHeader.TestField("[BC] Vendor No.", CustomVendor."No.");
+    end;
+
+    [Test]
     procedure RereadPEPPOLInvoiceWithCharges()
     begin
         VerifyPEPPOLPurchaseReread('peppol/peppol-invoice-charges.xml');
