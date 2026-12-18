@@ -1366,17 +1366,59 @@ codeunit 134804 "RED Test Unit for Purch Doc"
     [Scope('OnPrem')]
     procedure UpdateDeferralsOnOpenPurchaseInvoiceDuringPreparation()
     begin
-        VerifyPurchaseDeferralUpdateDuringPreparation(false);
+        VerifyPurchaseDeferralUpdateDuringPreparation(false, Enum::"Purchase Document Type"::Invoice);
     end;
 
     [Test]
     [Scope('OnPrem')]
     procedure UpdateDeferralsOnReleasedPurchaseInvoiceDuringPreparation()
     begin
-        VerifyPurchaseDeferralUpdateDuringPreparation(true);
+        VerifyPurchaseDeferralUpdateDuringPreparation(true, Enum::"Purchase Document Type"::Invoice);
     end;
 
-    local procedure VerifyPurchaseDeferralUpdateDuringPreparation(ReleaseBeforeUpdate: Boolean)
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnOpenPurchaseCreditMemoDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(false, Enum::"Purchase Document Type"::"Credit Memo");
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnReleasedPurchaseCreditMemoDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(true, Enum::"Purchase Document Type"::"Credit Memo");
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnOpenPurchaseOrderDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(false, Enum::"Purchase Document Type"::Order);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnReleasedPurchaseOrderDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(true, Enum::"Purchase Document Type"::Order);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnOpenPurchaseReturnOrderDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(false, Enum::"Purchase Document Type"::"Return Order");
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
+    procedure UpdateDeferralsOnReleasedPurchaseReturnOrderDuringPreparation()
+    begin
+        VerifyPurchaseDeferralUpdateDuringPreparation(true, Enum::"Purchase Document Type"::"Return Order");
+    end;
+
+    local procedure VerifyPurchaseDeferralUpdateDuringPreparation(ReleaseBeforeUpdate: Boolean; DocumentType: Enum "Purchase Document Type")
     var
         PurchaseHeader: Record "Purchase Header";
         PurchaseLine: Record "Purchase Line";
@@ -1397,7 +1439,7 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         CreateItemWithDefaultDeferralCode(
             DeferralTemplateCode, ItemNo, CalcMethod::"Equal per Period", StartDate::"Posting Date", 2);
         CreatePurchDocWithLine(
-            PurchaseHeader, PurchaseLine, PurchaseHeader."Document Type"::Invoice,
+            PurchaseHeader, PurchaseLine, DocumentType,
             PurchaseLine.Type::Item, ItemNo, OriginalPostingDate);
         OriginalAmountToDefer := PurchaseLine.GetDeferralAmount();
         ValidateDeferralSchedule(
