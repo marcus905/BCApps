@@ -32,6 +32,7 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         DeferralLineQst: Label 'do you want to update the deferral schedules for the lines with this date?';
 
     [Test]
+    [HandlerFunctions('CurrencyChangeConfirmHandler')]
     [Scope('OnPrem')]
     procedure DeferralPreparationRefreshesCurrencyFactor()
     var
@@ -57,6 +58,10 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         CreatePurchDocWithLine(PurchaseHeader, PurchaseLine, PurchaseHeader."Document Type"::Invoice, PurchaseLine.Type::Item, ItemNo, OriginalDate);
         PurchaseHeader.Validate("Currency Code", Currency.Code);
         PurchaseHeader.Modify(true);
+        PurchaseLine.SetRange("Document Type", PurchaseHeader."Document Type");
+        PurchaseLine.SetRange("Document No.", PurchaseHeader."No.");
+        PurchaseLine.SetRange("Deferral Code", DeferralTemplateCode);
+        Assert.IsFalse(PurchaseLine.IsEmpty(), 'Currency change must preserve the deferral line.');
         ExpectedFactor := CurrencyExchangeRate.ExchangeRate(ReplacementDate, Currency.Code);
         Assert.AreNotEqual(ExpectedFactor, PurchaseHeader."Currency Factor", 'Fixture must have different exchange rates.');
         BatchConfirm := BatchConfirm::Update;
@@ -85,8 +90,10 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         LibraryPurchase.ReleasePurchaseDocument(PurchaseHeader);
         PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
         PurchaseHeader.TestField(Status, PurchaseHeader.Status::Released);
+        Commit();
         BatchConfirm := BatchConfirm::Skip;
         asserterror PurchaseHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, true, OriginalDate + 1, false, 0D);
+        Assert.ExpectedError('You cannot change the posting date of a released purchase order without updating its deferral schedules.');
         PurchaseHeader.Get(PurchaseHeader."Document Type", PurchaseHeader."No.");
         PurchaseHeader.TestField("Posting Date", OriginalDate);
     end;
@@ -4662,6 +4669,13 @@ codeunit 134804 "RED Test Unit for Purch Doc"
     begin
         LibraryVariableStorage.Enqueue(Question);
         Reply := false;
+    end;
+    [ConfirmHandler]
+    [Scope('OnPrem')]
+    procedure CurrencyChangeConfirmHandler(Question: Text; var Reply: Boolean)
+    begin
+        Assert.ExpectedMessage('the existing purchase lines will be deleted', Question);
+        Reply := true;
     end;
 }
 
