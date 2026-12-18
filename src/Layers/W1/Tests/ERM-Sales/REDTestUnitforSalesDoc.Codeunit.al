@@ -36,6 +36,42 @@ codeunit 134805 "RED Test Unit for Sales Doc"
 
     [Test]
     [Scope('OnPrem')]
+    procedure DeferralPreparationRefreshesCurrencyFactor()
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        Currency: Record Currency;
+        CurrencyExchangeRate: Record "Currency Exchange Rate";
+        LibraryERMLocal: Codeunit "Library - ERM";
+        DeferralTemplateCode: Code[10];
+        ItemNo: Code[20];
+        OriginalDate: Date;
+        ReplacementDate: Date;
+        BatchConfirm: Option " ",Skip,Update;
+        ExpectedFactor: Decimal;
+    begin
+        Initialize();
+        OriginalDate := SetDateDay(1, WorkDate());
+        ReplacementDate := OriginalDate + 1;
+        LibraryERMLocal.CreateCurrency(Currency);
+        LibraryERMLocal.CreateExchangeRate(Currency.Code, OriginalDate, 100, 100);
+        LibraryERMLocal.CreateExchangeRate(Currency.Code, ReplacementDate, 200, 100);
+        CreateItemWithDefaultDeferralCode(DeferralTemplateCode, ItemNo, CalcMethod::"Equal per Period", StartDate::"Posting Date", 2);
+        CreateSalesDocWithLine(SalesHeader, SalesLine, SalesHeader."Document Type"::Invoice, SalesLine.Type::Item, ItemNo, OriginalDate);
+        SalesHeader.Validate("Currency Code", Currency.Code);
+        SalesHeader.Modify(true);
+        ExpectedFactor := CurrencyExchangeRate.ExchangeRate(ReplacementDate, Currency.Code);
+        Assert.AreNotEqual(ExpectedFactor, SalesHeader."Currency Factor", 'Fixture must have different exchange rates.');
+        BatchConfirm := BatchConfirm::Update;
+        SalesHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, true, ReplacementDate, false, 0D);
+        SalesHeader.BatchConfirmUpdatePostingDate(true, ReplacementDate, false, 0D, false);
+        SalesHeader.Get(SalesHeader."Document Type", SalesHeader."No.");
+        SalesHeader.TestField("Posting Date", ReplacementDate);
+        SalesHeader.TestField("Currency Factor", ExpectedFactor);
+    end;
+
+    [Test]
+    [Scope('OnPrem')]
     procedure TestSalesOrderWithItem()
     var
         SalesHeader: Record "Sales Header";
