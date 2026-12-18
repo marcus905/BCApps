@@ -1184,6 +1184,57 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         Assert.AreEqual(WorkDate() + 1, SalesHeader."VAT Reporting Date", 'VAT date replacement must not require deferrals or a posting date change.');
     end;
 
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    procedure BatchVATDateOnlyWithoutDeferrals()
+    begin
+        VerifyIndependentDatesWithoutDeferrals(true);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    procedure BatchDocumentDateWithMatchingPostingDate()
+    begin
+        VerifyIndependentDatesWithoutDeferrals(false);
+    end;
+
+    local procedure VerifyIndependentDatesWithoutDeferrals(ReplaceVATDate: Boolean)
+    var
+        SalesHeader: Record "Sales Header";
+        SalesLine: Record "Sales Line";
+        GLSetup: Record "General Ledger Setup";
+        SalesInvoiceHeader: Record "Sales Invoice Header";
+        BatchPostMgt: Codeunit "Sales Batch Post Mgt.";
+        Item: Record Item;
+        LibraryInventoryLocal: Codeunit "Library - Inventory";
+        OriginalDate: Date;
+        ReplacementDate: Date;
+    begin
+        Initialize();
+        LibrarySales.SetPostWithJobQueue(false);
+        LibrarySales.SetPostAndPrintWithJobQueue(false);
+        GLSetup.Get();
+        GLSetup.Validate("VAT Reporting Date Usage", GLSetup."VAT Reporting Date Usage"::Enabled);
+        GLSetup.Modify(true);
+        OriginalDate := SetDateDay(1, WorkDate());
+        ReplacementDate := OriginalDate + 1;
+        LibraryInventoryLocal.CreateItem(Item);
+        CreateSalesDocWithLine(SalesHeader, SalesLine, SalesHeader."Document Type"::Invoice, SalesLine.Type::Item, Item."No.", OriginalDate);
+        SalesHeader."VAT Reporting Date" := OriginalDate;
+        SalesHeader."Document Date" := OriginalDate - 1;
+        SalesHeader.Modify(true);
+        SalesHeader.SetRecFilter();
+        BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"Replace VAT Date", ReplaceVATDate);
+        BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"VAT Date", ReplacementDate);
+        BatchPostMgt.RunBatch(SalesHeader, not ReplaceVATDate, OriginalDate, not ReplaceVATDate, false, false, true);
+        SalesInvoiceHeader.SetRange("Pre-Assigned No.", SalesHeader."No.");
+        SalesInvoiceHeader.FindFirst();
+        if ReplaceVATDate then
+            SalesInvoiceHeader.TestField("VAT Reporting Date", ReplacementDate)
+        else
+            SalesInvoiceHeader.TestField("Document Date", OriginalDate);
+    end;
+
     local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean; DocumentType: Enum "Sales Document Type"; ReplaceDocumentDate: Boolean; ReplaceVATDateOnly: Boolean)
     var
         SalesHeader: array[2] of Record "Sales Header";
