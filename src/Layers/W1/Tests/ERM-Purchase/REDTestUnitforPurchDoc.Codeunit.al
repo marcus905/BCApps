@@ -1427,6 +1427,32 @@ codeunit 134804 "RED Test Unit for Purch Doc"
             PurchaseHeader.TestField(Status, PurchaseHeader.Status::Open);
     end;
 
+    [Test]
+    procedure ReplaceDocumentDateWhenPostingDateAlreadyMatches()
+    var
+        PurchaseHeader: Record "Purchase Header";
+    begin
+        Initialize();
+        PurchaseHeader."Posting Date" := WorkDate();
+        PurchaseHeader."Document Date" := WorkDate() - 1;
+        PurchaseHeader.BatchConfirmUpdatePostingDate(true, WorkDate(), true);
+        Assert.AreEqual(WorkDate(), PurchaseHeader."Document Date", 'Document date replacement must not depend on a posting date change.');
+    end;
+
+    [Test]
+    procedure ReplaceVATDateWithoutDeferralsOrPostingDateChange()
+    var
+        PurchaseHeader: Record "Purchase Header";
+        BatchConfirm: Option " ",Skip,Update;
+    begin
+        Initialize();
+        PurchaseHeader."Posting Date" := WorkDate();
+        PurchaseHeader."VAT Reporting Date" := WorkDate();
+        PurchaseHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, false, WorkDate(), true, WorkDate() + 1);
+        PurchaseHeader.BatchConfirmUpdatePostingDate(false, WorkDate(), false);
+        Assert.AreEqual(WorkDate() + 1, PurchaseHeader."VAT Reporting Date", 'VAT date replacement must not require deferrals or a posting date change.');
+    end;
+
     local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean; DocumentType: Enum "Purchase Document Type"; ReplaceDocumentDate: Boolean; ReplaceVATDateOnly: Boolean)
     var
         PurchaseHeader: array[2] of Record "Purchase Header";
