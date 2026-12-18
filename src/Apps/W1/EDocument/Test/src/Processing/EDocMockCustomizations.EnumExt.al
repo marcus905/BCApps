@@ -19,4 +19,8 @@ enumextension 133501 "E-Doc. Mock Customizations" extends "E-Doc. Proc. Customiz
     {
         Implementation = IEDocumentCreateSalesOrder = "E-Doc. Processing Mocks";
     }
+    value(133503; "Mock Reset Vendor Provider")
+    {
+        Implementation = IVendorProvider = "E-Doc. Processing Mocks";
+    }
 }
