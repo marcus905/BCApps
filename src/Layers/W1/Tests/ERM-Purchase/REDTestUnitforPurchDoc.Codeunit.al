@@ -1495,6 +1495,57 @@ codeunit 134804 "RED Test Unit for Purch Doc"
         Assert.AreEqual(WorkDate() + 1, PurchaseHeader."VAT Reporting Date", 'VAT date replacement must not require deferrals or a posting date change.');
     end;
 
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    procedure BatchVATDateOnlyWithoutDeferrals()
+    begin
+        VerifyIndependentDatesWithoutDeferrals(true);
+    end;
+
+    [Test]
+    [HandlerFunctions('MessageHandler')]
+    procedure BatchDocumentDateWithMatchingPostingDate()
+    begin
+        VerifyIndependentDatesWithoutDeferrals(false);
+    end;
+
+    local procedure VerifyIndependentDatesWithoutDeferrals(ReplaceVATDate: Boolean)
+    var
+        PurchaseHeader: Record "Purchase Header";
+        PurchaseLine: Record "Purchase Line";
+        GLSetup: Record "General Ledger Setup";
+        PurchInvHeader: Record "Purch. Inv. Header";
+        BatchPostMgt: Codeunit "Purchase Batch Post Mgt.";
+        Item: Record Item;
+        LibraryInventoryLocal: Codeunit "Library - Inventory";
+        OriginalDate: Date;
+        ReplacementDate: Date;
+    begin
+        Initialize();
+        LibraryPurchase.SetPostWithJobQueue(false);
+        LibraryPurchase.SetPostAndPrintWithJobQueue(false);
+        GLSetup.Get();
+        GLSetup.Validate("VAT Reporting Date Usage", GLSetup."VAT Reporting Date Usage"::Enabled);
+        GLSetup.Modify(true);
+        OriginalDate := SetDateDay(1, WorkDate());
+        ReplacementDate := OriginalDate + 1;
+        LibraryInventoryLocal.CreateItem(Item);
+        CreatePurchDocWithLine(PurchaseHeader, PurchaseLine, PurchaseHeader."Document Type"::Invoice, PurchaseLine.Type::Item, Item."No.", OriginalDate);
+        PurchaseHeader."VAT Reporting Date" := OriginalDate;
+        PurchaseHeader."Document Date" := OriginalDate - 1;
+        PurchaseHeader.Modify(true);
+        PurchaseHeader.SetRecFilter();
+        BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"Replace VAT Date", ReplaceVATDate);
+        BatchPostMgt.SetParameter(Enum::"Batch Posting Parameter Type"::"VAT Date", ReplacementDate);
+        BatchPostMgt.RunBatch(PurchaseHeader, not ReplaceVATDate, OriginalDate, not ReplaceVATDate, false, false, true);
+        PurchInvHeader.SetRange("Pre-Assigned No.", PurchaseHeader."No.");
+        PurchInvHeader.FindFirst();
+        if ReplaceVATDate then
+            PurchInvHeader.TestField("VAT Reporting Date", ReplacementDate)
+        else
+            PurchInvHeader.TestField("Document Date", OriginalDate);
+    end;
+
     local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean; DocumentType: Enum "Purchase Document Type"; ReplaceDocumentDate: Boolean; ReplaceVATDateOnly: Boolean)
     var
         PurchaseHeader: array[2] of Record "Purchase Header";
