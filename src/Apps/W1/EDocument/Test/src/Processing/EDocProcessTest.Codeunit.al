@@ -19,6 +19,7 @@ using Microsoft.Finance.GeneralLedger.Journal;
 using Microsoft.Finance.GeneralLedger.Setup;
 using Microsoft.Finance.VAT.Setup;
 using Microsoft.Foundation.AuditCodes;
+using Microsoft.Foundation.Attachment;
 using Microsoft.Foundation.Company;
 using Microsoft.Foundation.Enums;
 using Microsoft.Foundation.UOM;
@@ -56,6 +57,53 @@ codeunit 139883 "E-Doc Process Test"
         LibraryPurchase: Codeunit "Library - Purchase";
         IsInitialized: Boolean;
 
+
+    [Test]
+    procedure RereadPEPPOLInvoiceWithCharges()
+    begin
+        VerifyPEPPOLPurchaseReread('peppol/peppol-invoice-charges.xml');
+    end;
+
+    [Test]
+    procedure RereadPEPPOLOrderWithCharges()
+    var
+        EDocument: Record "E-Document";
+        DraftLine: Record "E-Document Sales Line";
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocImport: Codeunit "E-Doc. Import";
+        OriginalCount: Integer;
+        OriginalTotal: Decimal;
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Read into Draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, 'peppol/peppol-order-with-charge.xml', Parameters), 'Initial read must succeed.');
+        DraftLine.SetRange("E-Document Entry No.", EDocument."Entry No");
+        OriginalCount := DraftLine.Count();
+        Assert.IsTrue(OriginalCount > 0, 'Fixture must contain lines.');
+        DraftLine.CalcSums("Line Extension Amount");
+        OriginalTotal := DraftLine."Line Extension Amount";
+        Assert.IsTrue(EDocImport.ProcessIncomingEDocument(EDocument, Parameters), 'Repeated read must succeed.');
+        DraftLine.CalcSums("Line Extension Amount");
+        Assert.AreEqual(OriginalTotal, DraftLine."Line Extension Amount", 'Rereading must preserve the total including charges.');
+        Assert.AreEqual(OriginalCount, DraftLine.Count(), 'Rereading must preserve the number of lines including charges.');
+    end;
+
+    [Test]
+    procedure RereadPEPPOLInvoiceWithAttachments()
+    var
+        EDocument: Record "E-Document";
+        DocumentAttachment: Record "Document Attachment";
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocImport: Codeunit "E-Doc. Import";
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Read into Draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, 'peppol/peppol-invoice-attachment.xml', Parameters), 'Initial read must succeed.');
+        DocumentAttachment.SetRange("E-Document Entry No.", EDocument."Entry No");
+        Assert.AreEqual(2, DocumentAttachment.Count(), 'Fixture must contain two embedded attachments.');
+        Assert.IsTrue(EDocImport.ProcessIncomingEDocument(EDocument, Parameters), 'Repeated read must succeed.');
+        Assert.AreEqual(2, DocumentAttachment.Count(), 'Rereading must not duplicate embedded attachments.');
+    end;
 
     [Test]
     [HandlerFunctions('ConfirmResetDraft')]
