@@ -35,6 +35,7 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         DeferralLineQst: Label 'Do you want to update the deferral schedules for the lines?';
 
     [Test]
+    [HandlerFunctions('CurrencyChangeConfirmHandler')]
     [Scope('OnPrem')]
     procedure DeferralPreparationRefreshesCurrencyFactor()
     var
@@ -60,6 +61,10 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         CreateSalesDocWithLine(SalesHeader, SalesLine, SalesHeader."Document Type"::Invoice, SalesLine.Type::Item, ItemNo, OriginalDate);
         SalesHeader.Validate("Currency Code", Currency.Code);
         SalesHeader.Modify(true);
+        SalesLine.SetRange("Document Type", SalesHeader."Document Type");
+        SalesLine.SetRange("Document No.", SalesHeader."No.");
+        SalesLine.SetRange("Deferral Code", DeferralTemplateCode);
+        Assert.IsFalse(SalesLine.IsEmpty(), 'Currency change must preserve the deferral line.');
         ExpectedFactor := CurrencyExchangeRate.ExchangeRate(ReplacementDate, Currency.Code);
         Assert.AreNotEqual(ExpectedFactor, SalesHeader."Currency Factor", 'Fixture must have different exchange rates.');
         BatchConfirm := BatchConfirm::Update;
@@ -3895,6 +3900,13 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         Assert.ExpectedMessage(DeferralLineQst, Question);
         LibraryVariableStorage.Enqueue(LibraryVariableStorage.DequeueInteger() + 1); // count of handler call's
         Reply := LibraryVariableStorage.DequeueBoolean();
+    end;
+    [ConfirmHandler]
+    [Scope('OnPrem')]
+    procedure CurrencyChangeConfirmHandler(Question: Text; var Reply: Boolean)
+    begin
+        Assert.ExpectedMessage('the existing sales lines will be deleted', Question);
+        Reply := true;
     end;
 }
 
