@@ -58,6 +58,70 @@ codeunit 139883 "E-Doc Process Test"
 
 
     [Test]
+    procedure ResetPEPPOLInvoiceDoesNotDuplicateLines()
+    begin
+        VerifyPEPPOLPurchaseReread('peppol/peppol-invoice-0.xml');
+    end;
+
+    [Test]
+    procedure ResetPEPPOLCreditNoteDoesNotDuplicateLines()
+    begin
+        VerifyPEPPOLPurchaseReread('peppol/peppol-creditnote-0.xml');
+    end;
+
+    local procedure VerifyPEPPOLPurchaseReread(ResourceName: Text)
+    var
+        EDocument: Record "E-Document";
+        OtherEDocument: Record "E-Document";
+        DraftLine: Record "E-Document Purchase Line";
+        OtherLine: Record "E-Document Purchase Line";
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocImport: Codeunit "E-Doc. Import";
+        OriginalCount: Integer;
+        OtherCount: Integer;
+        Attempt: Integer;
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Read into Draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, ResourceName, Parameters), 'Initial read must succeed.');
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(OtherEDocument, EDocumentService, ResourceName, Parameters), 'Control document read must succeed.');
+        DraftLine.SetRange("E-Document Entry No.", EDocument."Entry No");
+        OtherLine.SetRange("E-Document Entry No.", OtherEDocument."Entry No");
+        OriginalCount := DraftLine.Count();
+        OtherCount := OtherLine.Count();
+        Assert.IsTrue(OriginalCount > 0, 'Fixture must contain lines.');
+        for Attempt := 1 to 2 do begin
+            EDocument.Get(EDocument."Entry No");
+            Assert.IsTrue(EDocImport.ProcessIncomingEDocument(EDocument, Parameters), 'Repeated read must succeed.');
+            Assert.AreEqual(OtherCount, OtherLine.Count(), 'Other document must be unchanged.');
+            Assert.AreEqual(OriginalCount, DraftLine.Count(), StrSubstNo('Purchase draft line count after reread %1.', Attempt));
+        end;
+    end;
+
+    [Test]
+    procedure ResetPEPPOLSalesOrderDoesNotDuplicateLines()
+    var
+        EDocument: Record "E-Document";
+        DraftLine: Record "E-Document Sales Line";
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocImport: Codeunit "E-Doc. Import";
+        OriginalCount: Integer;
+        Attempt: Integer;
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Read into Draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, 'peppol/peppol-order-standard.xml', Parameters), 'Initial read must succeed.');
+        DraftLine.SetRange("E-Document Entry No.", EDocument."Entry No");
+        OriginalCount := DraftLine.Count();
+        Assert.IsTrue(OriginalCount > 0, 'Fixture must contain lines.');
+        for Attempt := 1 to 2 do begin
+            EDocument.Get(EDocument."Entry No");
+            Assert.IsTrue(EDocImport.ProcessIncomingEDocument(EDocument, Parameters), 'Repeated read must succeed.');
+            Assert.AreEqual(OriginalCount, DraftLine.Count(), StrSubstNo('Sales draft line count after reread %1.', Attempt));
+        end;
+    end;
+
+    [Test]
     procedure ProcessStructureReceivedData()
     var
         EDocument: Record "E-Document";
