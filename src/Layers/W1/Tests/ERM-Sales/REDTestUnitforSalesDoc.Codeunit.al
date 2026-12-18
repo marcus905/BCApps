@@ -1158,6 +1158,32 @@ codeunit 134805 "RED Test Unit for Sales Doc"
         VerifyReplacementDateWithDeferrals(true, false, false, Enum::"Sales Document Type"::"Credit Memo", false, false);
     end;
 
+    [Test]
+    procedure ReplaceDocumentDateWhenPostingDateAlreadyMatches()
+    var
+        SalesHeader: Record "Sales Header";
+    begin
+        Initialize();
+        SalesHeader."Posting Date" := WorkDate();
+        SalesHeader."Document Date" := WorkDate() - 1;
+        SalesHeader.BatchConfirmUpdatePostingDate(true, WorkDate(), false, 0D, true);
+        Assert.AreEqual(WorkDate(), SalesHeader."Document Date", 'Document date replacement must not depend on a posting date change.');
+    end;
+
+    [Test]
+    procedure ReplaceVATDateWithoutDeferralsOrPostingDateChange()
+    var
+        SalesHeader: Record "Sales Header";
+        BatchConfirm: Option " ",Skip,Update;
+    begin
+        Initialize();
+        SalesHeader."Posting Date" := WorkDate();
+        SalesHeader."VAT Reporting Date" := WorkDate();
+        SalesHeader.BatchConfirmUpdateDeferralDate(BatchConfirm, false, WorkDate(), true, WorkDate() + 1);
+        SalesHeader.BatchConfirmUpdatePostingDate(false, WorkDate(), true, WorkDate() + 1, false);
+        Assert.AreEqual(WorkDate() + 1, SalesHeader."VAT Reporting Date", 'VAT date replacement must not require deferrals or a posting date change.');
+    end;
+
     local procedure VerifyReplacementDateWithDeferrals(BackgroundPosting: Boolean; UpdateDeferrals: Boolean; VerifyPreparedDates: Boolean; DocumentType: Enum "Sales Document Type"; ReplaceDocumentDate: Boolean; ReplaceVATDateOnly: Boolean)
     var
         SalesHeader: array[2] of Record "Sales Header";
