@@ -58,6 +58,63 @@ codeunit 139883 "E-Doc Process Test"
 
 
     [Test]
+    [HandlerFunctions('ConfirmResetDraft')]
+    procedure ResetPEPPOLPurchaseDraftFromPage()
+    var
+        EDocument: Record "E-Document";
+        DraftLine: Record "E-Document Purchase Line";
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocumentHelper: Codeunit "E-Document Helper";
+        DraftPage: TestPage "E-Document Purchase Draft";
+        OriginalCount: Integer;
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Prepare draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, 'peppol/peppol-invoice-0.xml', Parameters), 'Initial draft preparation must succeed.');
+        EDocument.Get(EDocument."Entry No");
+        DraftLine.SetRange("E-Document Entry No.", EDocument."Entry No");
+        OriginalCount := DraftLine.Count();
+        Assert.IsTrue(OriginalCount > 0, 'Fixture must contain lines.');
+        DraftPage.Trap();
+        EDocumentHelper.OpenDraftPage(EDocument);
+        DraftPage.ResetDraftDocument.Invoke();
+        DraftPage.Close();
+        Assert.AreEqual(OriginalCount, DraftLine.Count(), 'Reset Draft must preserve the original line count.');
+    end;
+
+    [Test]
+    [HandlerFunctions('ConfirmResetDraft')]
+    procedure ResetPEPPOLSalesDraftFromPage()
+    var
+        EDocument: Record "E-Document";
+        DraftLine: Record "E-Document Sales Line";
+        Parameters: Record "E-Doc. Import Parameters";
+        EDocumentHelper: Codeunit "E-Document Helper";
+        DraftPage: TestPage "E-Document Sales Draft";
+        OriginalCount: Integer;
+    begin
+        Initialize(Enum::"Service Integration"::"Mock");
+        Parameters."Step to Run" := "Import E-Document Steps"::"Prepare draft";
+        Assert.IsTrue(LibraryEDoc.CreateInboundPEPPOLDocumentToState(EDocument, EDocumentService, 'peppol/peppol-order-standard.xml', Parameters), 'Initial draft preparation must succeed.');
+        EDocument.Get(EDocument."Entry No");
+        DraftLine.SetRange("E-Document Entry No.", EDocument."Entry No");
+        OriginalCount := DraftLine.Count();
+        Assert.IsTrue(OriginalCount > 0, 'Fixture must contain lines.');
+        DraftPage.Trap();
+        EDocumentHelper.OpenDraftPage(EDocument);
+        DraftPage.ResetDraftDocument.Invoke();
+        DraftPage.Close();
+        Assert.AreEqual(OriginalCount, DraftLine.Count(), 'Reset Draft must preserve the original line count.');
+    end;
+
+    [ConfirmHandler]
+    procedure ConfirmResetDraft(Question: Text; var Reply: Boolean)
+    begin
+        Assert.IsTrue(Question <> '', 'Reset must request confirmation.');
+        Reply := true;
+    end;
+
+    [Test]
     procedure ResetPEPPOLInvoiceDoesNotDuplicateLines()
     begin
         VerifyPEPPOLPurchaseReread('peppol/peppol-invoice-0.xml');
