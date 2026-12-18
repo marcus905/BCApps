@@ -8,9 +8,16 @@ using Microsoft.eServices.EDocument;
 using Microsoft.eServices.EDocument.Processing.Import.Sales;
 using Microsoft.eServices.EDocument.Processing.Interfaces;
 using Microsoft.Purchases.Document;
+using Microsoft.Purchases.Vendor;
 using Microsoft.Sales.Document;
-codeunit 133503 "E-Doc. Processing Mocks" implements IEDocumentCreatePurchaseInvoice, IEDocumentCreatePurchaseCreditMemo, IEDocumentCreateSalesOrder
+codeunit 133503 "E-Doc. Processing Mocks" implements IEDocumentCreatePurchaseInvoice, IEDocumentCreatePurchaseCreditMemo, IEDocumentCreateSalesOrder, IVendorProvider
 {
+
+    procedure GetVendor(EDocument: Record "E-Document") Vendor: Record Vendor
+    begin
+        Vendor.SetRange(Name, CopyStr('Reset provider ' + Format(EDocument."Entry No"), 1, MaxStrLen(Vendor.Name)));
+        if Vendor.FindFirst() then;
+    end;
 
     procedure CreatePurchaseInvoice(EDocument: Record "E-Document") PurchaseHeader: Record "Purchase Header"
     begin
